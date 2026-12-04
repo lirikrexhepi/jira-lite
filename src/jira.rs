@@ -6,58 +6,10 @@ pub struct JiraConfig {
     pub username: String,
     pub token: String,
     pub default_project: Option<String>,
+    pub default_board: Option<String>,
 }
 
 impl JiraConfig {
-    pub fn from_env() -> Result<Self, String> {
-        let url = match std::env::var("JIRA_URL") {
-            Ok(u) => {
-                let trimmed = u.trim().trim_end_matches('/').to_string();
-                if trimmed.is_empty() {
-                    return Err("Missing required environment variable: JIRA_URL".to_string());
-                }
-                trimmed
-            }
-            Err(_) => return Err("Missing required environment variable: JIRA_URL".to_string()),
-        };
-        let username = match std::env::var("JIRA_USERNAME") {
-            Ok(u) => {
-                let trimmed = u.trim().to_string();
-                if trimmed.is_empty() {
-                    return Err("Missing required environment variable: JIRA_USERNAME".to_string());
-                }
-                trimmed
-            }
-            Err(_) => return Err("Missing required environment variable: JIRA_USERNAME".to_string()),
-        };
-        let token = match std::env::var("JIRA_API_TOKEN") {
-            Ok(t) => {
-                if t.is_empty() {
-                    return Err("Missing required environment variable: JIRA_API_TOKEN".to_string());
-                }
-                t
-            }
-            Err(_) => return Err("Missing required environment variable: JIRA_API_TOKEN".to_string()),
-        };
-        let default_project = match std::env::var("JIRA_DEFAULT_PROJECT") {
-            Ok(p) => {
-                let trimmed = p.trim().to_string();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed)
-                }
-            }
-            Err(_) => None,
-        };
-        Ok(Self {
-            url,
-            username,
-            token,
-            default_project,
-        })
-    }
-
     pub fn auth_header(&self) -> String {
         format!(
             "Basic {}",
@@ -66,11 +18,18 @@ impl JiraConfig {
     }
 }
 
+pub const USER_AGENT: &str = concat!("jira-lite/", env!("CARGO_PKG_VERSION"));
+
 pub fn new_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .timeout_connect(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+        })
+        .clone()
 }
 
 pub fn validate_issue_key(key: &str) -> Result<String, String> {
@@ -151,7 +110,10 @@ pub fn format_error_response(code: u16, resp: ureq::Response) -> String {
     };
 
     match code {
-        401 => "Jira rejected the login (401). Check that JIRA_USERNAME is the Atlassian account email and JIRA_API_TOKEN is valid.".to_string(),
+        401 => format!(
+            "Jira rejected the login (401). The API token may be expired or revoked. {}",
+            crate::config::login_hint()
+        ),
         403 => format!("No permission (403): {jira_msgs}"),
         404 => format!("Not found (404): {jira_msgs}"),
         429 => {
@@ -170,7 +132,7 @@ pub fn jira_get(config: &JiraConfig, path: &str, query_params: &[(&str, &str)]) 
         .get(&url)
         .set("Authorization", &auth)
         .set("Accept", "application/json")
-        .set("User-Agent", "jira-lite/0.1");
+        .set("User-Agent", USER_AGENT);
     for (k, v) in query_params {
         req = req.query(k, v);
     }
@@ -204,7 +166,7 @@ pub fn jira_post(config: &JiraConfig, path: &str, body: &Value) -> Result<Value,
         .set("Authorization", &auth)
         .set("Accept", "application/json")
         .set("Content-Type", "application/json")
-        .set("User-Agent", "jira-lite/0.1");
+        .set("User-Agent", USER_AGENT);
     match req.send_string(&body_str) {
         Ok(resp) => {
             let body = match resp.into_string() {
@@ -235,7 +197,7 @@ pub fn jira_put(config: &JiraConfig, path: &str, body: &Value) -> Result<Value, 
         .set("Authorization", &auth)
         .set("Accept", "application/json")
         .set("Content-Type", "application/json")
-        .set("User-Agent", "jira-lite/0.1");
+        .set("User-Agent", USER_AGENT);
     match req.send_string(&body_str) {
         Ok(resp) => {
             let body = match resp.into_string() {
@@ -264,7 +226,7 @@ pub fn jira_delete(config: &JiraConfig, path: &str) -> Result<Value, String> {
         .delete(&url)
         .set("Authorization", &auth)
         .set("Accept", "application/json")
-        .set("User-Agent", "jira-lite/0.1");
+        .set("User-Agent", USER_AGENT);
     match req.call() {
         Ok(resp) => {
             let body = resp.into_string().unwrap_or_default();
@@ -288,13 +250,13 @@ mod tests {
 
     #[test]
     fn test_issue_key_validator() {
-        assert_eq!(validate_issue_key("PHA-1311").unwrap(), "PHA-1311");
-        assert_eq!(validate_issue_key(" pha-7 ").unwrap(), "PHA-7");
-        assert!(validate_issue_key("PHA").is_err());
+        assert_eq!(validate_issue_key("PROJ-1311").unwrap(), "PROJ-1311");
+        assert_eq!(validate_issue_key(" proj-7 ").unwrap(), "PROJ-7");
+        assert!(validate_issue_key("PROJ").is_err());
         assert!(validate_issue_key("1311").is_err());
-        assert!(validate_issue_key("PHA-").is_err());
-        assert!(validate_issue_key("PHA-12a").is_err());
-        assert!(validate_issue_key("../PHA-1").is_err());
+        assert!(validate_issue_key("PROJ-").is_err());
+        assert!(validate_issue_key("PROJ-12a").is_err());
+        assert!(validate_issue_key("../PROJ-1").is_err());
     }
 
     #[test]

@@ -44,25 +44,19 @@ pub fn get_tools(is_read_only: bool) -> Value {
                 "properties": {
                     "issue_key": {
                         "type": "string",
-                        "description": "Issue key, e.g. PHA-1311"
+                        "description": "Issue key, e.g. PROJ-123"
                     },
                     "comment_limit": {
                         "type": "integer",
-                        "description": "Max comments to return (0-100, default 20)",
-                        "minimum": 0,
-                        "maximum": 100
+                        "description": "Max comments to return (0-100, default 20)"
                     }
                 },
-                "required": ["issue_key"],
-                "additionalProperties": false
-            },
-            "annotations": {
-                "readOnlyHint": true
+                "required": ["issue_key"]
             }
         }),
         json!({
             "name": "search",
-            "description": "Search issues with JQL. Must be bounded, e.g. \"project = PHA AND status != Done\". Use currentUser() for me, \"sprint in openSprints()\" for the current sprint.",
+            "description": "Search issues with JQL. Must be bounded, e.g. \"project = PROJ AND status != Done\". Use currentUser() for me, \"sprint in openSprints()\" for the current sprint.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -72,20 +66,14 @@ pub fn get_tools(is_read_only: bool) -> Value {
                     },
                     "limit": {
                         "type": "integer",
-                        "description": "Max issues to return (1-50, default 20)",
-                        "minimum": 1,
-                        "maximum": 50
+                        "description": "Max issues to return (1-50, default 20)"
                     },
                     "next_page_token": {
                         "type": "string",
                         "description": "Token for next page of results"
                     }
                 },
-                "required": ["jql"],
-                "additionalProperties": false
-            },
-            "annotations": {
-                "readOnlyHint": true
+                "required": ["jql"]
             }
         }),
         json!({
@@ -96,14 +84,10 @@ pub fn get_tools(is_read_only: bool) -> Value {
                 "properties": {
                     "issue_key": {
                         "type": "string",
-                        "description": "Issue key, e.g. PHA-1311"
+                        "description": "Issue key, e.g. PROJ-123"
                     }
                 },
-                "required": ["issue_key"],
-                "additionalProperties": false
-            },
-            "annotations": {
-                "readOnlyHint": true
+                "required": ["issue_key"]
             }
         }),
         json!({
@@ -117,17 +101,13 @@ pub fn get_tools(is_read_only: bool) -> Value {
                         "description": "Attachment ID (digits only)"
                     }
                 },
-                "required": ["attachment_id"],
-                "additionalProperties": false
-            },
-            "annotations": {
-                "readOnlyHint": true
+                "required": ["attachment_id"]
             }
         }),
     ];
 
     if is_read_only {
-        return json!(read_tools);
+        return Value::Array(read_tools.into_iter().map(annotate).collect());
     }
 
     let mut all_tools = read_tools;
@@ -140,15 +120,14 @@ pub fn get_tools(is_read_only: bool) -> Value {
                 "properties": {
                     "issue_key": {
                         "type": "string",
-                        "description": "Issue key, e.g. PHA-1311"
+                        "description": "Issue key, e.g. PROJ-123"
                     },
                     "body": {
                         "type": "string",
                         "description": "Comment text"
                     }
                 },
-                "required": ["issue_key", "body"],
-                "additionalProperties": false
+                "required": ["issue_key", "body"]
             }
         }),
         json!({
@@ -159,7 +138,7 @@ pub fn get_tools(is_read_only: bool) -> Value {
                 "properties": {
                     "issue_key": {
                         "type": "string",
-                        "description": "Issue key, e.g. PHA-1311"
+                        "description": "Issue key, e.g. PROJ-123"
                     },
                     "comment_id": {
                         "type": "string",
@@ -170,8 +149,7 @@ pub fn get_tools(is_read_only: bool) -> Value {
                         "description": "New comment text"
                     }
                 },
-                "required": ["issue_key", "comment_id", "body"],
-                "additionalProperties": false
+                "required": ["issue_key", "comment_id", "body"]
             }
         }),
         json!({
@@ -182,7 +160,7 @@ pub fn get_tools(is_read_only: bool) -> Value {
                 "properties": {
                     "issue_key": {
                         "type": "string",
-                        "description": "Issue key, e.g. PHA-1311"
+                        "description": "Issue key, e.g. PROJ-123"
                     },
                     "summary": {
                         "type": "string",
@@ -211,13 +189,12 @@ pub fn get_tools(is_read_only: bool) -> Value {
                         "description": "Parent key to attach to an epic/parent on the board, or 'none' to detach"
                     }
                 },
-                "required": ["issue_key"],
-                "additionalProperties": false
+                "required": ["issue_key"]
             }
         }),
         json!({
             "name": "create_issue",
-            "description": "Create a new Jira issue. It is put on the board automatically; pass backlog: true only when the user asks for the backlog. Set parent_key (e.g. PHA-1310) for the epic/parent.",
+            "description": "Create a Jira issue in the default project unless project_key is set. Except on Scrum boards it is placed on the board instead of the backlog; pass backlog: true only when the user asks for the backlog. Set parent_key (e.g. PROJ-100) for the epic/parent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -227,7 +204,7 @@ pub fn get_tools(is_read_only: bool) -> Value {
                     },
                     "project_key": {
                         "type": "string",
-                        "description": "Project key (defaults to JIRA_DEFAULT_PROJECT)"
+                        "description": "Project key (defaults to the default project chosen at login)"
                     },
                     "issue_type": {
                         "type": "string",
@@ -255,8 +232,7 @@ pub fn get_tools(is_read_only: bool) -> Value {
                         "description": "Keep the new issue in the backlog instead of the board (default false)"
                     }
                 },
-                "required": ["summary"],
-                "additionalProperties": false
+                "required": ["summary"]
             }
         }),
         json!({
@@ -267,7 +243,7 @@ pub fn get_tools(is_read_only: bool) -> Value {
                 "properties": {
                     "issue_key": {
                         "type": "string",
-                        "description": "Issue key, e.g. PHA-1311"
+                        "description": "Issue key, e.g. PROJ-123"
                     },
                     "transition": {
                         "type": "string",
@@ -278,8 +254,7 @@ pub fn get_tools(is_read_only: bool) -> Value {
                         "description": "Optional comment to add after transitioning"
                     }
                 },
-                "required": ["issue_key", "transition"],
-                "additionalProperties": false
+                "required": ["issue_key", "transition"]
             }
         }),
         json!({
@@ -290,35 +265,33 @@ pub fn get_tools(is_read_only: bool) -> Value {
                 "properties": {
                     "issue_key": {
                         "type": "string",
-                        "description": "Issue key, e.g. PHA-1311"
+                        "description": "Issue key, e.g. PROJ-123"
                     },
                     "assignee": {
                         "type": "string",
                         "description": "me, none/unassigned, email, display name, or accountId"
                     }
                 },
-                "required": ["issue_key", "assignee"],
-                "additionalProperties": false
+                "required": ["issue_key", "assignee"]
             }
         }),
         json!({
             "name": "move_to_board",
-            "description": "Move issues from the backlog onto the project's board (Kanban backlog -> board).",
+            "description": "Move issues out of the backlog onto the board (Kanban and team-managed boards).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "issue_keys": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Issue keys, e.g. [\"PHA-1369\"]"
+                        "description": "Issue keys, e.g. [\"PROJ-123\"]"
                     },
                     "board_id": {
                         "type": "string",
-                        "description": "Board id (defaults to JIRA_DEFAULT_BOARD or the project's first board)"
+                        "description": "Board id (defaults to the configured board or the project's first board)"
                     }
                 },
-                "required": ["issue_keys"],
-                "additionalProperties": false
+                "required": ["issue_keys"]
             }
         }),
         json!({
@@ -330,7 +303,7 @@ pub fn get_tools(is_read_only: bool) -> Value {
                     "issue_keys": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Issue keys, e.g. [\"PHA-1369\"]"
+                        "description": "Issue keys, e.g. [\"PROJ-123\"]"
                     },
                     "issue_type": {
                         "type": "string",
@@ -341,8 +314,7 @@ pub fn get_tools(is_read_only: bool) -> Value {
                         "description": "Parent/epic key to set after the change (omit or 'none' to skip)"
                     }
                 },
-                "required": ["issue_keys", "issue_type"],
-                "additionalProperties": false
+                "required": ["issue_keys", "issue_type"]
             }
         }),
         json!({
@@ -353,18 +325,84 @@ pub fn get_tools(is_read_only: bool) -> Value {
                 "properties": {
                     "issue_key": {
                         "type": "string",
-                        "description": "Issue key, e.g. PHA-1311"
+                        "description": "Issue key, e.g. PROJ-123"
                     },
                     "confirmation": {
                         "type": "string",
                         "description": "Safety phrase required to confirm deletion. Must contain 'delete ticket <issue_key>'."
                     }
                 },
-                "required": ["issue_key", "confirmation"],
-                "additionalProperties": false
+                "required": ["issue_key", "confirmation"]
             }
         }),
     ]);
 
-    json!(all_tools)
+    Value::Array(all_tools.into_iter().map(annotate).collect())
+}
+
+fn annotate(mut tool: Value) -> Value {
+    let name = tool.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
+    let (title, read_only, destructive, idempotent) = match name.as_str() {
+        "get_issue" => ("Get Jira issue", true, false, true),
+        "search" => ("Search Jira issues", true, false, true),
+        "get_transitions" => ("List status transitions", true, false, true),
+        "get_attachment" => ("View attachment image", true, false, true),
+        "add_comment" => ("Add comment", false, false, false),
+        "edit_comment" => ("Edit comment", false, false, true),
+        "update_issue" => ("Update issue", false, false, true),
+        "create_issue" => ("Create issue", false, false, false),
+        "transition_issue" => ("Change issue status", false, false, false),
+        "assign_issue" => ("Assign issue", false, false, true),
+        "move_to_board" => ("Move issues to board", false, false, true),
+        "change_issue_type" => ("Change issue type", false, true, true),
+        "delete_issue" => ("Delete issue", false, true, true),
+        _ => ("", false, true, false),
+    };
+    if let Some(obj) = tool.as_object_mut() {
+        obj.insert("title".to_string(), json!(title));
+        obj.insert(
+            "annotations".to_string(),
+            json!({
+                "title": title,
+                "readOnlyHint": read_only,
+                "destructiveHint": destructive,
+                "idempotentHint": idempotent,
+                "openWorldHint": true
+            }),
+        );
+    }
+    tool
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn walk(v: &Value, bad: &mut Vec<String>) {
+        match v {
+            Value::Object(o) => {
+                for (k, child) in o {
+                    if ["additionalProperties", "minimum", "maximum", "$schema", "default"].contains(&k.as_str()) {
+                        bad.push(k.clone());
+                    }
+                    walk(child, bad);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|c| walk(c, bad)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn test_schemas_are_portable() {
+        let tools = get_tools(false);
+        for tool in tools.as_array().unwrap() {
+            let mut bad = Vec::new();
+            walk(&tool["inputSchema"], &mut bad);
+            assert!(bad.is_empty(), "{} uses {:?}", tool["name"], bad);
+            assert_eq!(tool["inputSchema"]["type"], "object");
+            assert!(tool["annotations"]["readOnlyHint"].is_boolean());
+            assert!(is_valid_tool(tool["name"].as_str().unwrap()));
+        }
+    }
 }

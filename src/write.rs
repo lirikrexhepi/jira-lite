@@ -193,31 +193,45 @@ pub fn create_issue(config: &JiraConfig, args: &Value) -> Result<String, String>
     if args.get("backlog").and_then(|v| v.as_bool()).unwrap_or(false) || created_key == "-" {
         return Ok(format!("Created {created_key} in the backlog: {link}"));
     }
-    match put_on_board(config, &project_key, None, &[created_key.to_string()]) {
+    let board = match &config.default_board {
+        Some(id) => Some(id.clone()),
+        None => match project_board(config, &project_key) {
+            Ok(Some((id, kind))) if kind != "scrum" => Some(id),
+            _ => None,
+        },
+    };
+    let board = match board {
+        Some(b) => b,
+        None => return Ok(format!("Created {created_key}: {link}")),
+    };
+    match put_on_board(config, &project_key, Some(board), &[created_key.to_string()]) {
         Ok(board) => Ok(format!("Created {created_key} on board {board}: {link}")),
-        Err(e) => Ok(format!("Created {created_key}: {link} (still in the backlog, moving it to the board failed: {e})")),
+        Err(e) => Ok(format!("Created {created_key}: {link} (it may still be in the backlog; moving it to the board failed: {e})")),
     }
 }
 
-fn project_board_id(config: &JiraConfig, project_key: &str) -> Result<String, String> {
-    if let Ok(id) = std::env::var("JIRA_DEFAULT_BOARD") {
-        if !id.trim().is_empty() {
-            return crate::jira::validate_digits_id(&id, "JIRA_DEFAULT_BOARD");
-        }
-    }
+fn project_board(config: &JiraConfig, project_key: &str) -> Result<Option<(String, String)>, String> {
     let resp = crate::jira::jira_get(config, "/rest/agile/1.0/board", &[("projectKeyOrId", project_key), ("maxResults", "1")])?;
-    resp.get("values")
-        .and_then(|v| v.as_array())
-        .and_then(|v| v.first())
-        .and_then(|b| b.get("id"))
-        .and_then(|id| id.as_u64())
-        .map(|id| id.to_string())
+    let board = resp.get("values").and_then(|v| v.as_array()).and_then(|v| v.first());
+    Ok(board.and_then(|b| {
+        let id = b.get("id").and_then(|id| id.as_u64())?.to_string();
+        let kind = b.get("type").and_then(|t| t.as_str()).unwrap_or_default().to_lowercase();
+        Some((id, kind))
+    }))
+}
+
+fn project_board_id(config: &JiraConfig, project_key: &str) -> Result<String, String> {
+    if let Some(id) = &config.default_board {
+        return crate::jira::validate_digits_id(id, "default board");
+    }
+    project_board(config, project_key)?
+        .map(|(id, _)| id)
         .ok_or_else(|| format!("No board found for project {project_key}"))
 }
 
 fn put_on_board(config: &JiraConfig, project_key: &str, board_id: Option<String>, keys: &[String]) -> Result<String, String> {
     let board = match board_id {
-        Some(id) => id,
+        Some(id) => crate::jira::validate_digits_id(&id, "board id")?,
         None => project_board_id(config, project_key)?,
     };
     crate::jira::jira_post(config, &format!("/rest/agile/1.0/board/{board}/issue"), &json!({"issues": keys}))?;
@@ -450,14 +464,18 @@ pub fn transition_issue(config: &JiraConfig, args: &Value) -> Result<String, Str
     let payload = json!({"transition": {"id": trans_id}});
     crate::jira::jira_post(config, &format!("/rest/api/3/issue/{valid_key}/transitions"), &payload)?;
 
+    let moved = format!("Moved {valid_key} to {to_status} via \"{trans_name}\".");
     if let Some(comment) = args.get("comment").and_then(|v| v.as_str()) {
         if !comment.trim().is_empty() {
             let c_body = crate::adf::text_to_adf(comment);
-            let _ = crate::jira::jira_post(config, &format!("/rest/api/3/issue/{valid_key}/comment"), &json!({"body": c_body}));
+            if let Err(e) = crate::jira::jira_post(config, &format!("/rest/api/3/issue/{valid_key}/comment"), &json!({"body": c_body})) {
+                return Ok(format!("{moved} The comment was not added: {e}"));
+            }
+            return Ok(format!("{moved} Comment added."));
         }
     }
 
-    Ok(format!("Moved {valid_key} to {to_status} via \"{trans_name}\"."))
+    Ok(moved)
 }
 
 pub fn assign_issue(config: &JiraConfig, args: &Value) -> Result<String, String> {
@@ -578,12 +596,12 @@ mod tests {
 
     #[test]
     fn test_move_body_mapping_key() {
-        let keys = vec!["PHA-1".to_string(), "PHA-2".to_string()];
-        assert_eq!(move_mapping_key("PHA", "10029"), "PHA,10029");
-        let body = build_move_body("PHA", "10029", &keys);
+        let keys = vec!["PROJ-1".to_string(), "PROJ-2".to_string()];
+        assert_eq!(move_mapping_key("PROJ", "10029"), "PROJ,10029");
+        let body = build_move_body("PROJ", "10029", &keys);
         assert_eq!(body["sendBulkNotification"], false);
-        let entry = &body["targetToSourcesMapping"]["PHA,10029"];
-        assert_eq!(entry["issueIdsOrKeys"], json!(["PHA-1", "PHA-2"]));
+        let entry = &body["targetToSourcesMapping"]["PROJ,10029"];
+        assert_eq!(entry["issueIdsOrKeys"], json!(["PROJ-1", "PROJ-2"]));
         assert_eq!(entry["inferStatusDefaults"], true);
         assert_eq!(entry["inferSubtaskTypeDefault"], true);
     }

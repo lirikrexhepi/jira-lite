@@ -280,6 +280,11 @@ pub fn get_attachment(config: &JiraConfig, args: &Value) -> Result<Vec<Value>, S
         None => return Err("Attachment content URL is missing".to_string()),
     };
 
+    let site_prefix = format!("{}/", config.url);
+    if !content_url.starts_with(&site_prefix) {
+        return Err("Attachment content URL is not on the configured Jira site".to_string());
+    }
+
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout_connect(std::time::Duration::from_secs(10))
@@ -289,7 +294,7 @@ pub fn get_attachment(config: &JiraConfig, args: &Value) -> Result<Vec<Value>, S
     let req = agent
         .get(content_url)
         .set("Authorization", &auth)
-        .set("User-Agent", "jira-lite/0.1");
+        .set("User-Agent", crate::jira::USER_AGENT);
 
     let mut resp = match req.call() {
         Ok(r) => r,
@@ -306,7 +311,7 @@ pub fn get_attachment(config: &JiraConfig, args: &Value) -> Result<Vec<Value>, S
             .timeout_connect(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(30))
             .build();
-        resp = match agent2.get(&loc).set("User-Agent", "jira-lite/0.1").call() {
+        resp = match agent2.get(&loc).set("User-Agent", crate::jira::USER_AGENT).call() {
             Ok(r) => r,
             Err(ureq::Error::Status(code, r)) => return Err(crate::jira::format_error_response(code, r)),
             Err(e) => return Err(format!("Could not download attachment: {e}")),
