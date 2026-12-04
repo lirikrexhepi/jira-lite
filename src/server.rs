@@ -8,7 +8,9 @@ const INSTRUCTIONS: &str = "Jira Cloud tools. Issue keys look like PROJ-123.
 - search takes JQL and needs a bounded query, e.g. `project = PROJ AND status != Done` or `assignee = currentUser() AND resolution = Unresolved`.
 - To change status, call transition_issue with the target status name; get_transitions lists the options.
 - create_issue uses the user's default project unless project_key is given. Except on Scrum boards, the issue is placed on the board (out of the backlog) unless backlog is true.
+- Epics are issues: create one with create_issue and issue_type Epic, then put tickets under it with parent_key. Tags are labels: labels on create_issue, labels_add / labels_remove on update_issue. list_projects shows which issue types a project has.
 - To turn subtasks into standalone tickets, use change_issue_type instead of creating new issues; the keys stay the same.
+- If no tool fits, do it with jira_request and the Jira Cloud REST API. Tell the user before changing anything with it. Once it works and is something the user is likely to need again, offer to save it with save_tool so it becomes a normal tool from then on.
 - Descriptions and comments are plain text; only ``` code fences are formatted.
 - Only delete issues when the user explicitly asks.
 - If a tool says Jira is not connected, ask the user to run the login command it shows in their own terminal. Never ask for the API token in chat.";
@@ -47,9 +49,20 @@ fn sanitize_content(mut content: Vec<Value>) -> Vec<Value> {
     content
 }
 
-fn execute_tool(name: &str, args: &Value) -> Result<Vec<Value>, String> {
+fn text(t: String) -> Vec<Value> {
+    vec![json!({"type": "text", "text": t})]
+}
+
+fn execute_tool(name: &str, args: &Value, is_read_only: bool) -> Result<Vec<Value>, String> {
+    match name {
+        "save_tool" => return crate::custom::save(args).map(text),
+        "remove_tool" => return crate::custom::remove(args).map(text),
+        _ => {}
+    }
     let config = crate::config::load()?;
     match name {
+        "list_projects" => crate::read::list_projects(&config, args).map(text),
+        "jira_request" => crate::custom::jira_request(&config, args, is_read_only).map(text),
         "get_issue" => {
             let text = crate::read::get_issue(&config, args)?;
             Ok(vec![json!({"type": "text", "text": text})])
@@ -99,8 +112,18 @@ fn execute_tool(name: &str, args: &Value) -> Result<Vec<Value>, String> {
             let text = crate::write::delete_issue(&config, args)?;
             Ok(vec![json!({"type": "text", "text": text})])
         }
-        _ => Err(format!("Unknown tool: {name}")),
+        _ => match crate::custom::find(name) {
+            Some(def) => crate::custom::execute(&config, &def, args).map(text),
+            None => Err(format!("Unknown tool: {name}")),
+        },
     }
+}
+
+fn blocked_in_read_only(name: &str) -> bool {
+    if tools::is_builtin(name) {
+        return tools::is_write_tool(name);
+    }
+    crate::custom::find(name).is_none_or(|d| d["method"] != "GET")
 }
 
 pub fn handle_line(line: &str, is_read_only: bool) -> Option<String> {
@@ -160,7 +183,7 @@ pub fn handle_line(line: &str, is_read_only: bool) -> Option<String> {
                     "id": id,
                     "result": {
                         "protocolVersion": proto,
-                        "capabilities": {"tools": {}},
+                        "capabilities": {"tools": {"listChanged": true}},
                         "serverInfo": {
                             "name": "jira-lite",
                             "title": "Jira",
@@ -211,7 +234,7 @@ pub fn handle_line(line: &str, is_read_only: bool) -> Option<String> {
                 }
             };
 
-            if !tools::is_valid_tool(name) || (is_read_only && tools::is_write_tool(name)) {
+            if !tools::is_valid_tool(name) || (is_read_only && blocked_in_read_only(name)) {
                 return Some(
                     json!({
                         "jsonrpc": "2.0",
@@ -232,7 +255,7 @@ pub fn handle_line(line: &str, is_read_only: bool) -> Option<String> {
 
             let tool_name = name.to_string();
             let tool_exec_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                execute_tool(&tool_name, &args)
+                execute_tool(&tool_name, &args, is_read_only)
             }));
 
             let (content, is_error) = match tool_exec_result {
@@ -267,6 +290,19 @@ pub fn handle_line(line: &str, is_read_only: bool) -> Option<String> {
     }
 }
 
+fn tools_changed(request: &str, response: &str) -> bool {
+    let req: Value = serde_json::from_str(request).unwrap_or(Value::Null);
+    if req.get("method").and_then(|m| m.as_str()) != Some("tools/call") {
+        return false;
+    }
+    let name = req.get("params").and_then(|p| p.get("name")).and_then(|n| n.as_str());
+    if !matches!(name, Some("save_tool") | Some("remove_tool")) {
+        return false;
+    }
+    let resp: Value = serde_json::from_str(response).unwrap_or(Value::Null);
+    resp.get("result").and_then(|r| r.get("isError")).and_then(|e| e.as_bool()) == Some(false)
+}
+
 #[cfg(windows)]
 fn trim_working_set() {
     extern "system" {
@@ -299,7 +335,12 @@ pub fn run(is_read_only: bool) {
             continue;
         }
         if let Some(resp) = handle_line(trimmed, is_read_only) {
-            if writeln!(stdout, "{resp}").is_err() || stdout.flush().is_err() {
+            let mut out = resp;
+            if tools_changed(trimmed, &out) {
+                out.push('\n');
+                out.push_str(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}).to_string());
+            }
+            if writeln!(stdout, "{out}").is_err() || stdout.flush().is_err() {
                 break;
             }
         }
@@ -373,10 +414,10 @@ mod tests {
         let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";
         let resp_all = handle_line(req, false).unwrap();
         let parsed_all: Value = serde_json::from_str(&resp_all).unwrap();
-        assert_eq!(parsed_all["result"]["tools"].as_array().unwrap().len(), 13);
+        assert_eq!(parsed_all["result"]["tools"].as_array().unwrap().len(), 17);
 
         let resp_ro = handle_line(req, true).unwrap();
         let parsed_ro: Value = serde_json::from_str(&resp_ro).unwrap();
-        assert_eq!(parsed_ro["result"]["tools"].as_array().unwrap().len(), 4);
+        assert_eq!(parsed_ro["result"]["tools"].as_array().unwrap().len(), 6);
     }
 }

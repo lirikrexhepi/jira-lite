@@ -124,6 +124,43 @@ pub fn format_error_response(code: u16, resp: ureq::Response) -> String {
     }
 }
 
+pub fn jira_send(
+    config: &JiraConfig,
+    method: &str,
+    path: &str,
+    query: &[(String, String)],
+    body: Option<&Value>,
+) -> Result<(u16, Value), String> {
+    let agent = new_agent();
+    let url = format!("{}{path}", config.url);
+    let mut req = agent
+        .request(method, &url)
+        .set("Authorization", &config.auth_header())
+        .set("Accept", "application/json")
+        .set("User-Agent", USER_AGENT);
+    for (k, v) in query {
+        req = req.query(k, v);
+    }
+    let result = match body {
+        Some(b) => req.set("Content-Type", "application/json").send_string(&b.to_string()),
+        None => req.call(),
+    };
+    match result {
+        Ok(resp) => {
+            let status = resp.status();
+            let text = resp.into_string().map_err(|e| format!("Could not read response: {e}"))?;
+            let val = if text.trim().is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_str(&text).unwrap_or(Value::String(text))
+            };
+            Ok((status, val))
+        }
+        Err(ureq::Error::Status(code, resp)) => Err(format_error_response(code, resp)),
+        Err(e) => Err(format!("Could not reach Jira: {e}")),
+    }
+}
+
 pub fn jira_get(config: &JiraConfig, path: &str, query_params: &[(&str, &str)]) -> Result<Value, String> {
     let agent = new_agent();
     let auth = config.auth_header();

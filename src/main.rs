@@ -1,6 +1,7 @@
 mod adf;
 mod cli;
 mod config;
+mod custom;
 mod jira;
 mod read;
 mod server;

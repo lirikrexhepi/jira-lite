@@ -113,7 +113,7 @@ code --add-mcp "{\"name\":\"jira\",\"command\":\"<path>\"}"
 
 **Anything else**: a stdio MCP server whose command is `<path>`.
 
-For read-only access, which hides every tool that changes Jira, add the argument `--read-only`.
+For read-only access, which hides every tool that changes Jira and limits `jira_request` to GET, add the argument `--read-only`.
 
 ## 4. Finish
 

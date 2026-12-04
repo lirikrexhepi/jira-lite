@@ -249,6 +249,43 @@ pub fn get_transitions(config: &JiraConfig, args: &Value) -> Result<String, Stri
     Ok(lines.join("\n"))
 }
 
+pub fn list_projects(config: &JiraConfig, args: &Value) -> Result<String, String> {
+    let mut params = vec![("expand", "issueTypes"), ("maxResults", "50")];
+    let filter = args.get("query").and_then(|v| v.as_str()).map(|s| s.trim()).unwrap_or_default();
+    if !filter.is_empty() {
+        params.push(("query", filter));
+    }
+    let resp = crate::jira::jira_get(config, "/rest/api/3/project/search", &params)?;
+    let projects = resp.get("values").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    if projects.is_empty() {
+        return Ok("No projects found.".to_string());
+    }
+    let lines: Vec<String> = projects
+        .iter()
+        .map(|p| {
+            let key = p.get("key").and_then(|v| v.as_str()).unwrap_or("-");
+            let name = p.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+            let style = match p.get("style").and_then(|v| v.as_str()) {
+                Some("next-gen") => "team-managed",
+                Some("classic") => "company-managed",
+                _ => "-",
+            };
+            let types: Vec<&str> = p
+                .get("issueTypes")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|t| t.get("name").and_then(|n| n.as_str())).collect())
+                .unwrap_or_default();
+            format!("{key} · {name} · {style} · types: {}", types.join(", "))
+        })
+        .collect();
+    let default = config
+        .default_project
+        .as_deref()
+        .map(|d| format!("\nDefault project: {d}"))
+        .unwrap_or_default();
+    Ok(format!("{}{default}", lines.join("\n")))
+}
+
 pub fn get_attachment(config: &JiraConfig, args: &Value) -> Result<Vec<Value>, String> {
     let id_raw = match args.get("attachment_id").and_then(|v| v.as_str()) {
         Some(i) => i,

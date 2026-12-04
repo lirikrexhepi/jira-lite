@@ -12,10 +12,16 @@ pub fn is_write_tool(name: &str) -> bool {
             | "move_to_board"
             | "change_issue_type"
             | "delete_issue"
+            | "save_tool"
+            | "remove_tool"
     )
 }
 
 pub fn is_valid_tool(name: &str) -> bool {
+    is_builtin(name) || crate::custom::find(name).is_some()
+}
+
+pub fn is_builtin(name: &str) -> bool {
     matches!(
         name,
         "get_issue"
@@ -31,6 +37,10 @@ pub fn is_valid_tool(name: &str) -> bool {
             | "move_to_board"
             | "change_issue_type"
             | "delete_issue"
+            | "list_projects"
+            | "jira_request"
+            | "save_tool"
+            | "remove_tool"
     )
 }
 
@@ -104,10 +114,56 @@ pub fn get_tools(is_read_only: bool) -> Value {
                 "required": ["attachment_id"]
             }
         }),
+        json!({
+            "name": "list_projects",
+            "description": "List Jira projects with their keys and issue types (for example to check that Epic exists).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Optional filter on project name or key"
+                    }
+                }
+            }
+        }),
+        json!({
+            "name": "jira_request",
+            "description": "Call any Jira Cloud REST endpoint on the user's site, for things no other tool covers (issue links, due dates, components, sprints, worklogs, watchers, versions...). Paths start with /rest/, e.g. /rest/api/3/issueLink. Tell the user before changing anything with it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "method": {
+                        "type": "string",
+                        "description": "GET, POST, PUT or DELETE (default GET)"
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "REST path without query string, e.g. /rest/api/3/issue/PROJ-123"
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Query parameters, e.g. fields=summary&expand=names"
+                    },
+                    "body": {
+                        "type": "string",
+                        "description": "JSON request body as a string"
+                    }
+                },
+                "required": ["path"]
+            }
+        }),
     ];
 
     if is_read_only {
-        return Value::Array(read_tools.into_iter().map(annotate).collect());
+        let mut tools: Vec<Value> = read_tools.into_iter().map(annotate).collect();
+        tools.extend(
+            crate::custom::load_all()
+                .iter()
+                .filter(|d| d["method"] == "GET")
+                .map(crate::custom::to_mcp_tool),
+        );
+        return Value::Array(tools);
     }
 
     let mut all_tools = read_tools;
@@ -208,7 +264,7 @@ pub fn get_tools(is_read_only: bool) -> Value {
                     },
                     "issue_type": {
                         "type": "string",
-                        "description": "Issue type, e.g. Task, Bug (default Task)"
+                        "description": "Issue type, e.g. Task, Bug, Epic (default Task)"
                     },
                     "description": {
                         "type": "string",
@@ -335,9 +391,63 @@ pub fn get_tools(is_read_only: bool) -> Value {
                 "required": ["issue_key", "confirmation"]
             }
         }),
+        json!({
+            "name": "save_tool",
+            "description": "Save a reusable custom tool that calls one Jira REST endpoint, so something done with jira_request becomes a normal tool next time. Use {{param}} placeholders in path, query and body. A value that is exactly \"{{param}}\" keeps its JSON type and is left out when the argument is missing; {{adf:param}} turns plain text into Jira rich text; {{default_project}} is the user's default project. Saving an existing name updates it. Example: name set_due_date, method PUT, path /rest/api/3/issue/{{issue_key}}, params {\"issue_key\":{\"type\":\"string\",\"required\":true},\"due_date\":{\"type\":\"string\",\"description\":\"YYYY-MM-DD\",\"required\":true}}, body {\"fields\":{\"duedate\":\"{{due_date}}\"}}",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "snake_case tool name, e.g. link_issues"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "What the tool does, written for an AI agent"
+                    },
+                    "method": {
+                        "type": "string",
+                        "description": "GET, POST, PUT or DELETE"
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "REST path template, e.g. /rest/api/3/issue/{{issue_key}}"
+                    },
+                    "params": {
+                        "type": "string",
+                        "description": "JSON object of parameters: {\"name\": {\"type\": \"string|integer|number|boolean|array\", \"description\": \"...\", \"required\": true}}"
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Optional JSON object of query parameter templates"
+                    },
+                    "body": {
+                        "type": "string",
+                        "description": "Optional JSON body template"
+                    }
+                },
+                "required": ["name", "description", "method", "path"]
+            }
+        }),
+        json!({
+            "name": "remove_tool",
+            "description": "Remove a custom tool created with save_tool.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Custom tool name"
+                    }
+                },
+                "required": ["name"]
+            }
+        }),
     ]);
 
-    Value::Array(all_tools.into_iter().map(annotate).collect())
+    let mut tools: Vec<Value> = all_tools.into_iter().map(annotate).collect();
+    tools.extend(crate::custom::load_all().iter().map(crate::custom::to_mcp_tool));
+    Value::Array(tools)
 }
 
 fn annotate(mut tool: Value) -> Value {
@@ -356,6 +466,10 @@ fn annotate(mut tool: Value) -> Value {
         "move_to_board" => ("Move issues to board", false, false, true),
         "change_issue_type" => ("Change issue type", false, true, true),
         "delete_issue" => ("Delete issue", false, true, true),
+        "list_projects" => ("List projects", true, false, true),
+        "jira_request" => ("Call Jira REST API", false, true, false),
+        "save_tool" => ("Save custom tool", false, false, true),
+        "remove_tool" => ("Remove custom tool", false, true, true),
         _ => ("", false, true, false),
     };
     if let Some(obj) = tool.as_object_mut() {
@@ -402,7 +516,7 @@ mod tests {
             assert!(bad.is_empty(), "{} uses {:?}", tool["name"], bad);
             assert_eq!(tool["inputSchema"]["type"], "object");
             assert!(tool["annotations"]["readOnlyHint"].is_boolean());
-            assert!(is_valid_tool(tool["name"].as_str().unwrap()));
+            assert!(is_builtin(tool["name"].as_str().unwrap()));
         }
     }
 }
