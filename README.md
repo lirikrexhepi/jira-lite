@@ -38,7 +38,9 @@ Just ask your agent:
 - "Create an epic for onboarding and put PROJ-12 and PROJ-13 under it"
 - "Tag PROJ-40 with frontend"
 
-## Tools
+## Built-in tools
+
+These come with jira-lite and cover day-to-day ticket work.
 
 | Tool | What it does |
 |---|---|
@@ -55,14 +57,33 @@ Just ask your agent:
 | `move_to_board` | Move tickets from the backlog onto the board |
 | `change_issue_type` | Turn subtasks into tasks and keep their keys |
 | `delete_issue` | Delete a ticket, only when you explicitly ask |
-| `jira_request` | Call any Jira REST endpoint, for anything not covered above |
-| `save_tool`, `remove_tool` | Turn a `jira_request` call into your own tool |
 
-## It grows with you
+## Custom tools
 
-jira-lite ships with the basics. When you ask for something it has no tool for, like linking tickets, setting a due date or adding a watcher, your agent does it through `jira_request`. If you're likely to need it again, it offers to save it as a tool.
+For everything else, three tools let your agent extend jira-lite on its own.
 
-Saved tools live in `~/.jira-lite/tools`, appear next to the built-in ones and belong only to you. To share one, send the JSON file to a teammate.
+| Tool | What it does |
+|---|---|
+| `jira_request` | Call any Jira REST endpoint, for anything the built-in tools don't cover |
+| `save_tool` | Save a working `jira_request` call as a named tool |
+| `remove_tool` | Delete a saved tool |
+
+Ask for something with no built-in tool, like linking tickets, setting a due date or adding a watcher, and your agent does it through `jira_request`. If it's something you'll do again, it offers to save it, for example as `set_due_date`. From then on it's a normal tool, available right away.
+
+Saved tools are small JSON files in `~/.jira-lite/tools`. They belong only to you. To share one, send the file to a teammate.
+
+## Lightweight
+
+**Memory.** One 2.3 MB native binary, with no Node or Python runtime. It idles at about 0.3 MB and peaks under 7 MB while talking to Jira.
+
+**Context.** All 17 tool definitions plus instructions take about 3k tokens. Results are condensed to what an agent needs instead of Jira's raw JSON:
+
+| | Jira's raw JSON | jira-lite |
+|---|---|---|
+| 20 search results | 45,000 chars | 3,200 chars |
+| A ticket with comments | 24,000 chars | 3,600 chars |
+
+`jira_request` and saved tools return Jira's JSON as is, so day-to-day work stays on the lean built-in tools.
 
 ## Security
 

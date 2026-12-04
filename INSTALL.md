@@ -119,6 +119,18 @@ For read-only access, which hides every tool that changes Jira and limits `jira_
 
 Tell the user to restart the agent or reload its MCP servers so the `jira` tools appear (Claude Code and Codex: start a new session; Cursor: Settings > MCP). Then suggest a first try: "What Jira tickets are assigned to me?"
 
+## What the user gets
+
+Built-in tools: `search`, `get_issue`, `get_attachment`, `get_transitions`, `list_projects`, `create_issue`, `update_issue`, `transition_issue`, `assign_issue`, `add_comment`, `edit_comment`, `move_to_board`, `change_issue_type`, `delete_issue`.
+
+Custom tools:
+
+- `jira_request` calls any Jira REST endpoint on the user's site. Use it when no built-in tool fits, such as issue links, due dates, watchers, components or sprints. Tell the user before changing anything with it.
+- `save_tool` saves a working request as a named tool in `~/.jira-lite/tools`, so it is a single call next time. Offer this when the user is likely to repeat the task.
+- `remove_tool` deletes a saved tool.
+
+The server also sends these rules to the agent automatically when it connects.
+
 ## Troubleshooting
 
 - `Jira is not connected yet`: the user hasn't signed in. Repeat step 2. No restart is needed after signing in.
